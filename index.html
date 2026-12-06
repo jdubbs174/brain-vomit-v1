@@ -1,0 +1,181 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Branches</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Branches">
+<meta name="theme-color" content="#1f7a55">
+<style>:root{box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px);color-scheme:light}body{margin:0;font:14px system-ui,sans-serif}[hidden]{display:none!important}</style>
+</head><body>
+<style>
+/* Layout: one writing column, thoughts as an outline joined by colored limbs; action bar pinned below */
+:root{--bg:#eef2ee;--panel:#fbfdfb;--fg:#17261f;--muted:#5c7067;--line:#cfdad3;--accent:#1f7a55;
+--b0:#1f7a55;--b1:#b0661b;--b2:#3d63b8;--b3:#9a4690;
+--disp:'Bricolage Grotesque',system-ui,sans-serif;--body:'Literata',Georgia,serif;--ui:system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101713;--panel:#18221d;--fg:#e2ece6;--muted:#8ea298;--line:#2c3b33;--accent:#5fcf9c;--b0:#5fcf9c;--b1:#e7a35a;--b2:#8aaaf5;--b3:#d88bce;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101713;--panel:#18221d;--fg:#e2ece6;--muted:#8ea298;--line:#2c3b33;--accent:#5fcf9c;--b0:#5fcf9c;--b1:#e7a35a;--b2:#8aaaf5;--b3:#d88bce;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:var(--ui)}
+html,body{height:100%;overflow:hidden}
+body{display:flex;flex-direction:column}
+.side,header,.hint,nav,main{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.top{flex:none;background:var(--panel);border-bottom:1px solid var(--line)}
+.top>*{max-width:720px;margin-inline:auto;box-sizing:border-box}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding-block:8px 6px}
+h1{font:700 1.35rem var(--disp);margin:0}
+#status{color:var(--muted);font-size:12px;text-align:right;min-width:0}
+main{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;width:100%;max-width:720px;margin-inline:auto;box-sizing:border-box}
+#tree{padding-block:4px 60vh}
+.hint{color:var(--muted);font-size:13px;margin-block:10px 4px;padding:0;line-height:1.4}
+.kids{margin-left:12px;padding-left:clamp(6px,2vw,16px);border-left:2px solid var(--c)}
+.row{display:flex;align-items:flex-start;gap:6px;min-width:0}
+.dot{flex:none;width:26px;height:36px;border:0;background:none;padding:0;position:relative;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.dot::after{content:"";position:absolute;left:6px;top:11px;width:14px;height:14px;background:linear-gradient(var(--c),var(--c)) center/14px 2px no-repeat,linear-gradient(var(--c),var(--c)) center/2px 14px no-repeat;transition:transform .3s ease}
+.dot.open::after{transform:rotate(135deg)}
+@media (prefers-reduced-motion:reduce){.dot::after{transition:none}}
+textarea{flex:1;min-width:0;font:400 17px/1.55 var(--body);color:var(--fg);background:transparent;border:0;border-radius:6px;padding:4px 8px;resize:none;overflow:hidden;display:block}
+textarea:focus{background:var(--panel);outline:1px solid var(--line)}
+textarea::placeholder{color:var(--muted)}
+.count{align-self:center;flex:none;font-size:12px;color:var(--c);border:1px solid var(--c);border-radius:99px;padding:2px 8px;background:none;cursor:pointer}
+nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding-block:0 8px}
+nav button{min-height:40px;white-space:nowrap;touch-action:manipulation;font:500 14px var(--ui);color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 2px;cursor:pointer}
+nav button.main{grid-column:span 2;background:var(--accent);border-color:var(--accent);color:var(--panel)}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+<div class="top">
+<header><h1>Branches</h1><span id="status" aria-live="polite"></span></header>
+<nav aria-label="Thought actions">
+<button class="main" data-a="branch">⑂ Branch</button>
+<button data-a="next">+ Next</button>
+<button data-a="out" aria-label="Step back a level">← Out</button>
+<button data-a="in" aria-label="Go a level deeper">In →</button>
+<button data-a="del">Delete</button>
+<button data-a="undo">Undo</button>
+<button data-a="copy">Copy all</button>
+</nav>
+</div>
+<main>
+<p class="hint">Tap <b>+</b> to branch off a thought, <b>×</b> to close it. Blank lines vanish when you tap away.</p>
+<div id="tree"></div>
+</main>
+<script>
+(()=>{
+const KEY='branches-v1',tree=document.getElementById('tree'),statusEl=document.getElementById('status');
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const node=(t='')=>({id:uid(),t,k:[],c:false});
+let state={nodes:[node()],at:0},focused=null,history=[],ref=null,timer,saving=false,dirty=false,edited=false;
+try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.nodes.length)state=s}catch(e){}
+function find(id,list=state.nodes,parent=null){
+ for(let i=0;i<list.length;i++){const n=list[i];if(n.id===id)return{n,list,i,parent};
+ const r=find(id,n.k,{n,list,i,parent});if(r)return r}return null}
+const size=n=>n.k.reduce((a,x)=>a+1+size(x),0);
+const snap=()=>{history.push(JSON.stringify(state.nodes));if(history.length>50)history.shift()};
+function grow(a){a.style.height='auto';a.style.height=a.scrollHeight+'px'}
+const blank=n=>!n.t.trim()&&!n.k.length;
+function prune(list){for(let i=list.length-1;i>=0;i--){prune(list[i].k);if(blank(list[i]))list.splice(i,1)}return list}
+function tidy(){prune(state.nodes);if(!state.nodes.length)state.nodes.push(node())}
+function dropBlank(id){
+ const f=find(id),a=document.getElementById('t-'+id);
+ if(!f||!a||document.activeElement===a||!blank(f.n)||size({k:state.nodes})<2)return;
+ f.list.splice(f.i,1);if(focused===id)focused=null;
+ const wrap=a.parentElement.parentElement,box=wrap.parentElement;wrap.remove();changed();
+ if(f.parent&&!f.list.length){setDot(box.parentElement.querySelector('.dot'),false);shown.delete(f.parent.n.id);box.remove();dropBlank(f.parent.n.id)}
+}
+const main=document.querySelector('main');
+function lift(a){const r=a.getBoundingClientRect(),m=main.getBoundingClientRect(),y=r.top-m.top;
+ if(matchMedia('(pointer:coarse)').matches?y<0||y>m.height*.3:y<0||r.bottom>m.bottom)main.scrollTop+=y-m.height*.2}
+const shown=new Set();
+function setDot(d,open){d.className='dot'+(open?' open':'');d.setAttribute('aria-label',open?'Close branches':'Open branches');d.setAttribute('aria-expanded',open)}
+function toggle(n){
+ if(n.k.length){
+  if(n.c)n.c=false;else{n.c=true;tidy()}
+  changed();render();return}
+ const el=document.activeElement;
+ if(el&&el.id.startsWith('t-')&&el.id!=='t-'+n.id){el.blur();dropBlank(el.id.slice(2))}
+ act('branch',n.id)}
+function render(focusId,pos){
+ const keep=main.scrollTop;
+ tree.textContent='';
+ const draw=(list,el,d)=>list.forEach(n=>{
+  const wrap=document.createElement('div');wrap.style.setProperty('--c',`var(--b${d%4})`);
+  const row=document.createElement('div');row.className='row';
+  const dot=document.createElement('button');dot.dataset.id=n.id;setDot(dot,shown.has(n.id));
+  dot.onpointerdown=e=>e.preventDefault();
+  const fold=()=>toggle(n);dot.onclick=fold;
+  const a=document.createElement('textarea');a.rows=1;a.value=n.t;a.id='t-'+n.id;a.setAttribute('aria-label','Thought');
+  a.placeholder=d?'a branch…':'what are you thinking?';
+  a.onfocus=()=>{focused=n.id;lift(a)};
+  a.oninput=()=>{if(a.dataset.s!=='1'){snap();a.dataset.s='1'}n.t=a.value;grow(a);changed()};
+  a.onblur=()=>{a.dataset.s='';setTimeout(()=>{if(a.isConnected)dropBlank(n.id)})};
+  a.onkeydown=e=>key(e,n,a);
+  row.append(dot,a);
+  if(n.c&&n.k.length){const b=document.createElement('button');b.className='count';b.textContent='+'+size(n);b.onclick=fold;row.append(b)}
+  wrap.append(row);
+  if(n.k.length&&!n.c){const k=document.createElement('div');k.className='kids';k.style.setProperty('--c',`var(--b${(d+1)%4})`);draw(n.k,k,d+1);wrap.append(k)}
+  el.append(wrap)});
+ draw(state.nodes,tree,0);
+ void tree.offsetWidth;shown.clear();
+ tree.querySelectorAll('.dot').forEach(d=>{const n=find(d.dataset.id).n,open=!!n.k.length&&!n.c;setDot(d,open);if(open)shown.add(n.id)});
+ tree.querySelectorAll('textarea').forEach(grow);
+ main.scrollTop=keep;
+ if(focusId){const a=document.getElementById('t-'+focusId);if(a){a.focus({preventScroll:true});const p=pos??a.value.length;a.setSelectionRange(p,p);lift(a)}}
+}
+function act(kind,id){
+ if(kind==='undo'){if(history.length){state.nodes=JSON.parse(history.pop());changed();render()}return}
+ const f=find(id)||find(state.nodes[state.nodes.length-1].id);const{n,list,i,parent}=f;
+ snap();let to=n.id,pos;
+ if(kind==='branch'){const x=node();n.k.push(x);n.c=false;to=x.id}
+ else if(kind==='next'){const x=node();list.splice(i+1,0,x);to=x.id}
+ else if(kind==='in'){if(!i){history.pop();return render(to)}list.splice(i,1);list[i-1].k.push(n);list[i-1].c=false}
+ else if(kind==='out'){if(!parent){history.pop();return render(to)}list.splice(i,1);parent.list.splice(parent.i+1,0,n)}
+ else if(kind==='del'){const prev=i?list[i-1]:parent&&parent.n;list.splice(i,1);
+  if(!state.nodes.length)state.nodes.push(node());to=(prev||state.nodes[0]).id;
+  if(n.t||n.k.length)say('Deleted. Undo brings it back.')}
+ changed();render(to,pos)}
+function visible(){return[...tree.querySelectorAll('textarea')]}
+function key(e,n,a){
+ if(e.isComposing)return;
+ if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();act(e.ctrlKey||e.metaKey?'branch':'next',n.id)}
+ else if(e.key==='Tab'){const f=find(n.id);
+  if(e.shiftKey&&f.parent){e.preventDefault();act('out',n.id)}
+  else if(!e.shiftKey&&f.i){e.preventDefault();act('in',n.id)}
+  else if(!e.shiftKey&&n.t){e.preventDefault();act('branch',n.id)}}
+ else if(e.key==='Backspace'&&!a.value&&!n.k.length&&size({k:state.nodes})>1){e.preventDefault();act('del',n.id)}
+ else if(e.key==='ArrowUp'&&a.selectionStart===0||e.key==='ArrowDown'&&a.selectionStart===a.value.length){
+  const v=visible(),t=v[v.indexOf(a)+(e.key==='ArrowUp'?-1:1)];if(t){e.preventDefault();t.focus()}}
+}
+const asText=(list,d=0)=>list.map(n=>'  '.repeat(d)+'- '+n.t.replace(/\n/g,'\n'+'  '.repeat(d+1))+(n.k.length?'\n'+asText(n.k,d+1):'')).join('\n');
+let sayT;function say(m){statusEl.textContent=m;clearTimeout(sayT);sayT=setTimeout(()=>statusEl.textContent='',3000)}
+document.querySelector('nav').addEventListener('pointerdown',e=>e.preventDefault());
+document.querySelector('nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.a==='copy'){const t=asText(state.nodes);
+  const fail=()=>{const a=document.createElement('textarea');a.value=t;a.rows=8;a.style.flex='none';a.style.width='100%';a.style.overflow='auto';tree.after(a);a.select();say('Select and copy the text below the thoughts.')};
+  try{navigator.clipboard.writeText(t).then(()=>say('Copied'),fail)}catch(x){fail()}return}
+ act(b.dataset.a,focused)};
+function local(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
+function changed(){state.at=Date.now();edited=true;local();dirty=true;clearTimeout(timer);timer=setTimeout(save,900)}
+async function save(){
+ if(!ref||saving||!dirty)return;saving=true;dirty=false;
+ try{await ref.set({json:JSON.stringify(state.nodes),at:state.at});say('Saved')}
+ catch(e){dirty=true;statusEl.textContent='Not saved to your account. Copy all to keep a backup.'}
+ saving=false;if(dirty){clearTimeout(timer);timer=setTimeout(save,4000)}}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
+tidy();render(state.nodes[state.nodes.length-1].id);
+(async()=>{
+ try{
+  const db=await window.claude?.use('db'),user=await window.claude?.use('user'),id=await user?.id();
+  if(!db||!id){statusEl.textContent='Saved on this phone';return}
+  const r=db.doc('data/users/'+id+'/notes'),s=await r.get();
+  const d=s&&s.exists?(typeof s.data==='function'?s.data():s.data):null;
+  if(d&&d.json){const remote=JSON.parse(d.json);
+   if(edited){const ids=new Set(remote.map(n=>n.id));state.nodes=remote.concat(state.nodes.filter(n=>!ids.has(n.id)&&(n.t||n.k.length)));ref=r;changed();render(focused)}
+   else if(d.at>=state.at){state={nodes:remote,at:d.at};tidy();local();render(state.nodes[state.nodes.length-1].id);ref=r}
+   else{ref=r;dirty=true;save()}}
+  else{ref=r;if(state.at){dirty=true;save()}}
+ }catch(e){statusEl.textContent='Saved on this phone'}
+})();
+})();
+</script>
+<script>if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+navigator.storage&&navigator.storage.persist&&navigator.storage.persist();</script>
+</body></html>
